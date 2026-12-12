@@ -1,0 +1,37 @@
+name: Publish to Orca Cloud
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+env:
+  PLUGIN_FILE: "orca_3mf_cleaner_splitter_any.py"
+  DESCRIPTION_FILE: "orca-cloud.md"
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Pre-publish CI Guards (<990 KB, Self-Test & Node JS Check)
+        run: |
+          python -m pip install --upgrade pip numpy lxml rectpack
+          python -m py_compile "$PLUGIN_FILE"
+          python "$PLUGIN_FILE"
+          python - << 'PY'
+          import os, re, subprocess
+          sz = os.path.getsize(os.environ["PLUGIN_FILE"])
+          assert sz < 990_000, f"File too large ({sz} B)!"
+          s = open(os.environ["PLUGIN_FILE"], "r", encoding="utf-8").read()
+          assert "Orca 3MF Cleaner & Color Splitter" in s
+          js = "\n".join(re.findall(r"<script[^>]*>(.*?)</script>", s, flags=re.S))
+          open("/tmp/ci_cs.js", "w", encoding="utf-8").write(js)
+          subprocess.run(["node", "--check", "/tmp/ci_cs.js"], check=True)
+          print(f"CI GUARDS PASS: {sz/1024:.1f} KB")
+          PY
+      - name: Publish release to Orca Cloud (OIDC)
+        uses: OrcaSlicer/orca-cloud-publish-action@v1
