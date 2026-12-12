@@ -1,0 +1,21 @@
+{
+  "id": "orca-3mf-cleaner-splitter",
+  "name": "Orca 3MF Cleaner & Color Splitter",
+  "version": "1.0.0",
+  "author": "sevenlabs3d",
+  "description": "100% offline 3MF Sanitizer, Color/Part Splitter & Auto-Nester for OrcaSlicer 2.5+: fast lxml C-parser strips MakerWorld/Bambu printer overrides (fixes G92 E0 & profile bloat), splits multicolor .3MF assemblies by Extruder/Color (1-nozzle ZIP bundle), separates disconnected .STL/.3MF shells, auto-nests parts on the build plate via rectpack with Z=0 grounding, and audits mesh health.",
+  "license": "MIT",
+  "entry": "orca_3mf_cleaner_splitter_any.py",
+  "min_orcaslicer_version": "2.5.0",
+  "tags": [
+    "3mf",
+    "cleaner",
+    "sanitizer",
+    "color-splitter",
+    "stl-splitter",
+    "auto-nest",
+    "single-nozzle",
+    "offline",
+    "sevenlabs3d"
+  ]
+}
