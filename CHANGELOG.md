@@ -1,9 +1,17 @@
 # Changelog — Orca 3MF Cleaner & Color Splitter
 
-## v1.0.0
-- **MakerWorld / Bambu `.3MF` Sanitizer (`lxml` C-XML Engine)**: Parses large multi-part `.3MF` files with `lxml` (`huge_tree=True`, `recover=True`, `no_network=True`) and strips `Metadata/project_settings.config`, foreign printer profiles, and ZIP bloat while preserving exact geometry, names, and `<m:colorgroup>` colors (zero `G92 E0` errors).
-- **Split by Color / Extruder**: Groups all parts by extruder/color (supports 20+ colors) and exports any single color or all colors as a ready-to-print `.ZIP` bundle (ideal for single-nozzle printing).
-- **Auto-Nest Plate (`rectpack`)**: 1-click 2D build-plate packing with 90° XY rotation, selectable gap (`2 / 4 / 6 / 10 mm`), automatic `Z = 0` grounding, and XY centering.
-- **Disconnected Shell Splitter**: Pure-NumPy Union-Find splits multi-shell `.STL` and `.3MF` files with optional auto `Z = 0` grounding and XY centering.
-- **Mesh Health Auditor**: Reports exact dimensions, volume (`cm³`), estimated PLA weight (`g`), open boundary edges, and brush-painted surface warnings (`paint_color`).
-- 7 languages (`EN, PT, ES, DE, FR, ZH, JA`), 100% offline, strictly **Low risk**, zero audit popups.
+## v2.0.0 (2026-12-19)
+- **Cross-Platform Mesh Auto-Repair (macOS / Linux / Windows):** Pure-NumPy repair engine with zero Windows-only dependencies. Performs spatial vertex welding (configurable tolerance), degenerate & duplicate face removal, `>2`-face non-manifold fin pruning, BFS winding consistency + signed-volume outward normal orientation, and directed boundary-loop hole-filling (planar ear-clipping with centroid-fan fallback), displaying exact Before -> After manifold metrics (`0` open / `0` non-manifold -> `WATERTIGHT`).
+- **Multi-Format Converter (`OBJ / PLY / GLB / STL -> Clean 3MF`):** Native in-memory parsers preserving multi-object and multi-material colors:
+  - **Wavefront `.OBJ`:** Supports `o`/`g` groups, `usemtl` material-to-extruder color mapping, negative indices, quads, and N-gons.
+  - **Stanford `.PLY`:** Supports ASCII, `binary_little_endian`, and `binary_big_endian` with per-vertex RGB color preservation.
+  - **glTF 2.0 Binary `.GLB`:** Full scene-graph node transform traversal (`matrix` and TRS quaternions), `POSITION` + `indices` accessors, PBR `baseColorFactor` hex color extraction, automatic **Y-Up -> Z-Up** axis conversion, and automatic **Meters -> mm (`x1000`)** scaling.
+- **Interactive 3D Defect Inspector + 2D Plate Map:** Pure-Canvas drag-to-orbit 3D viewport highlighting open boundary edges in red before repair, paired with the 2D XY plate map.
+- **Adaptive Auto Light / Dark Theme:** Automatically matches OrcaSlicer / OS Light or Dark mode live, with a manual `Theme: Auto / Light / Dark` override saved in `localStorage`.
+- **1-Click Broken Mesh Demo:** Instant built-in broken mesh with open holes, inverted normals, and degenerate faces to test Auto-Repair in one click.
+
+## v1.0.0 (2026-12-12)
+- **MakerWorld / Bambu `.3MF` Sanitizer (`lxml` C-XML Engine):** Strips `Metadata/project_settings.config`, foreign printer profiles, and ZIP bloat while preserving exact geometry, names, and `<m:colorgroup>` colors (zero `G92 E0` errors).
+- **Split by Color / Extruder:** Groups all parts by extruder/color (20+ colors) and exports any single color or all colors as a ready-to-print `.ZIP` bundle.
+- **Auto-Nest Plate (`rectpack`):** 1-click 2D build-plate packing with 90-degree XY rotation, selectable gap (`2 / 4 / 6 / 10 mm`), automatic `Z = 0` grounding, and XY centering.
+- **Disconnected Shell Splitter & Mesh Health Auditor:** Pure-NumPy Union-Find shell splitter plus bounding box, volume (`cm3`), PLA weight (`g`), open-edge audit, and 7 languages (`EN, PT, ES, DE, FR, ZH, JA`).
