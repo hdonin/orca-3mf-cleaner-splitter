@@ -1,21 +1,26 @@
-# Orca 3MF Cleaner & Color Splitter v2.0.0
+# Orca 3MF Cleaner & Color Splitter
 
-**100% offline all-in-one `.3MF` Sanitizer, Cross-Platform Mesh Auto-Repair (macOS / Linux / Windows), Multi-Format Converter (`OBJ / PLY / GLB / STL -> 3MF`), Color/Part Splitter & Auto-Nester for OrcaSlicer 2.5+.**
+**100% offline all-in-one 3MF Sanitizer, Cross-Platform Mesh Auto-Repair, Multi-Format Converter (OBJ / PLY / GLB / STL → Clean 3MF), Color/Part Splitter, and Auto-Nester for OrcaSlicer 2.5+.**
 
-100% offline 3MF Sanitizer, Cross-Platform Mesh Auto-Repair (macOS/Linux/Win), Multi-Format Converter (OBJ/PLY/GLB/STL to 3MF), Color Splitter & Auto-Nester for OrcaSlicer 2.5+: repairs holes/normals/non-manifold edges, converts OBJ/PLY/GLB with colors, strips MakerWorld bloat, and previews 3D defects in auto Light/Dark mode.
+Stop MakerWorld and Bambu Studio `.3mf` files from overwriting your printer, filament, or process profiles — and repair non-manifold meshes directly inside OrcaSlicer on Windows, macOS, and Linux.
 
-## What's New in v2.0.0
-- **Cross-Platform Mesh Auto-Repair (macOS / Linux / Win):** Stitch open holes (planar ear-clipping + centroid-fan fallback), fix inverted normals & inconsistent winding (BFS + signed volume), weld floating-point vertex cracks, prune non-manifold fins, and verify `0` open / `0` non-manifold edges (`WATERTIGHT`).
-- **Multi-Format Converter (`OBJ / PLY / GLB / STL -> Clean 3MF`):**
-  - **`.OBJ`:** Multi-object/group (`o`/`g`) and `usemtl` material color mapping, quads, N-gons, negative indices.
-  - **`.PLY`:** ASCII, `binary_little_endian`, and `binary_big_endian` with per-vertex RGB color extraction.
-  - **`.GLB` (glTF 2.0):** Full node hierarchy transforms, PBR `baseColorFactor` colors mapped to AMS/MMU slots, automatic **Y-Up -> Z-Up** rotation, and automatic **Meters -> mm (`x1000`)** scaling.
-- **Interactive 3D Defect Inspector & 2D Plate Map:** Drag-to-orbit 3D viewport highlighting open boundary edges in red before repair.
-- **Adaptive Auto Light / Dark Theme:** Automatically follows OrcaSlicer's active Light or Dark mode, plus a manual `Auto / Light / Dark` switch.
+## Key Features
 
-## Core Tools
-- **MakerWorld / Bambu `.3MF` Sanitizer (`lxml` C-XML):** Strips foreign `Metadata/project_settings.config`, printer overrides, and `G92 E0` bloat while preserving exact `<m:colorgroup>` colors and part names.
-- **20+ Color / Extruder Splitter:** Click any color chip to export a single color, or export all colors as a `.ZIP` bundle for single-nozzle printing.
-- **Auto-Nest Plate (`rectpack`):** 1-click 2D build-plate packing with 90-degree rotation, `2 / 4 / 6 / 10 mm` gap, `Z = 0` grounding, and XY centering.
-- **Disconnected Shell Splitter:** Pure-NumPy Union-Find separates multi-shell models into individual parts.
-- **7 Languages & Strictly Low-Risk:** `EN, PT, ES, DE, FR, ZH, JA` · 100% offline · `numpy` + `lxml` + `rectpack` · zero network calls · zero file-open audit popups.
+- **3MF Sanitizer (Zero Foreign Overrides):** Strips embedded printer, process, and filament configs (`Metadata/project_settings.config`, G92 E0 overrides, profile bloat) while preserving clean geometry, part names, and multi-extruder color assignments.
+- **Cross-Platform Mesh Auto-Repair:** Pure-NumPy watertight hole stitching (3D ear-clipping), inverted normal correction, and strict directed half-edge non-manifold auditing — works identically on Windows, macOS, and Linux without Windows-only repair services.
+- **Multi-Format Converter (OBJ / PLY / GLB / STL → 3MF):** Converts multi-material `.obj`, ASCII/Binary `.ply`, and glTF 2.0 `.glb` files into print-ready `.3mf` with automatic Y-up → Z-up rotation, meter-to-millimeter scaling, and PBR/vertex color preservation.
+- **Color & Disconnected Shell Splitter:** Splits multicolor `.3mf` assemblies into one clean file per color (bundled as a ready-to-slice `.zip` for single-extruder printers) or separates disconnected `.stl`/`.3mf` shells with automatic `Z = 0` grounding.
+- **Auto-Nest Plate Engine & 3D Defect Inspector:** Packs split parts onto your build plate with `rectpack` and highlights open boundary edges and mesh health in an interactive 2D/3D viewport.
+- **UX 2.0 Quick Actions Bar:** One-click shortcuts for *Auto-Repair + Ground Z=0*, *Split Shells + Auto-Nest*, and a built-in *Try MakerWorld 3MF* demo.
+
+## What's New in v2.1.0
+
+- **UX 2.0 Quick Actions Bar:** Faster one-click workflows for mesh repair, shell splitting, and instant demo inspection.
+- **Cleaner Multi-Part 3MF Export:** Explicit identity build-plate transforms and dynamic assembly IDs for seamless OrcaSlicer import across large assemblies.
+- **Refined Light & Dark Themes:** High-contrast semantic styling across all controls, badges, and quick-action buttons.
+- **Zero-Popup Offline Exports:** Smooth `.3mf`, `.stl`, and `.zip` exports with zero external network calls.
+
+## Source & Support
+
+- **Open Source (MIT):** [github.com/hdonin](https://github.com/hdonin) by SevenLabs 3D
+- Free & open-source (MIT) — if this plugin saved you time, you can support future updates on [Ko-fi](https://ko-fi.com/sevenlabs3d).

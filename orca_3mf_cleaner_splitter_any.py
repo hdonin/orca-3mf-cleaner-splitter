@@ -5,10 +5,10 @@
 # name = "Orca 3MF Cleaner & Color Splitter"
 # description = "100% offline 3MF Sanitizer, Cross-Platform Mesh Auto-Repair (macOS/Linux/Win), Multi-Format Converter (OBJ/PLY/GLB/STL to 3MF), Color/Part Splitter & Auto-Nester for OrcaSlicer 2.5+: strips MakerWorld/Bambu overrides (G92 E0), repairs holes/normals/non-manifold edges, converts OBJ/PLY/GLB with colors & Y-up/meter auto-fix, splits 20+ colors (.ZIP), auto-nests via rectpack, and previews 3D defects."
 # author = "sevenlabs3d"
-# version = "2.0.0"
+# version = "2.1.0"
 # ///
 """
-Orca 3MF Cleaner & Color Splitter — v2.0.0 (by sevenlabs3d)
+Orca 3MF Cleaner & Color Splitter — v2.1.0 (by sevenlabs3d)
 
 100% Offline All-in-One 3MF Sanitizer, Cross-Platform Mesh Auto-Repair (macOS/Linux/Win),
 Multi-Format Converter (OBJ / PLY / GLB / STL -> Clean 3MF), Color/Extruder Splitter,
@@ -27,6 +27,8 @@ import re
 import struct
 import time
 import xml.etree.ElementTree as ET
+import copy  # noqa: F401 (preload for audit-hook-free runtime)
+import encodings.cp437  # noqa: F401 (preload for audit-hook-free ZIP/3MF)
 import zipfile
 from collections import defaultdict, deque
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -63,7 +65,7 @@ def _xml_fromstring(xml_bytes: bytes) -> Any:
     return ET.fromstring(xml_bytes)
 
 
-PLUGIN_VERSION = "2.0.0"
+PLUGIN_VERSION = "2.1.0"
 PLUGIN_NAME = "Orca 3MF Cleaner & Color Splitter"
 PLUGIN_AUTHOR = "sevenlabs3d"
 
@@ -1528,11 +1530,14 @@ def export_clean_3mf_bytes(
         dx = -0.5 * (min_x + max_x)
         dy = -0.5 * (min_y + max_y)
 
-    for oid, p in enumerate(parts, start=2):
+    used_oids: List[int] = []
+    for p in parts:
         v = np.asarray(p["verts"], dtype=np.float32)
         t = np.asarray(p["tris"], dtype=np.int32)
         if len(t) == 0:
             continue
+        oid = len(used_oids) + 2
+        used_oids.append(oid)
         if dx or dy or dz:
             v = v.copy()
             v[:, 0] += dx
@@ -1556,18 +1561,19 @@ def export_clean_3mf_bytes(
             f'    </part>'
         )
 
-    comp_refs = "\n".join(f'        <component objectid="{oid}" />' for oid in range(2, 2 + len(obj_blocks)))
+    asm_id = max(used_oids, default=1) + 1
+    comp_refs = "\n".join(f'        <component objectid="{oid}" />' for oid in used_oids)
     safe_title = re.sub(r'["<>&]', "_", title)
     model_xml = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         f'<model unit="millimeter" xml:lang="en-US" xmlns="{NS_CORE}" xmlns:m="{NS_MAT}">\n'
         '  <resources>\n    <m:colorgroup id="1">\n' + "\n".join(c_lines) + '\n    </m:colorgroup>\n'
-        + "\n".join(obj_blocks) + f'\n    <object id="1000" name="{safe_title}" type="model"><components>\n{comp_refs}\n    </components></object>\n'
-        '  </resources>\n  <build><item objectid="1000" /></build>\n</model>\n'
+        + "\n".join(obj_blocks) + f'\n    <object id="{asm_id}" name="{safe_title}" type="model"><components>\n{comp_refs}\n    </components></object>\n'
+        f'  </resources>\n  <build><item objectid="{asm_id}" transform="1 0 0 0 1 0 0 0 1 0 0 0" /></build>\n</model>\n'
     )
     ct_xml = '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="config" ContentType="text/xml"/></Types>'
     rels_xml = '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'
-    ms_xml = f'<?xml version="1.0" encoding="UTF-8"?><config><object id="1000"><metadata key="name" value="{safe_title}"/>\n' + "\n".join(meta_parts) + '\n</object></config>'
+    ms_xml = f'<?xml version="1.0" encoding="UTF-8"?><config><object id="{asm_id}"><metadata key="name" value="{safe_title}"/>\n' + "\n".join(meta_parts) + '\n</object></config>'
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -2156,6 +2162,20 @@ html,body{margin:0;padding:12px;background:var(--bg) !important;color:var(--fg) 
 .cv-wrap{position:relative;width:100%;background:var(--canvas) !important;border:1px solid var(--border);border-radius:8px;overflow:hidden;margin-bottom:8px;}
 canvas{display:block;width:100%;}
 .cv-hint{position:absolute;bottom:6px;right:8px;font-size:10px;color:var(--muted) !important;pointer-events:none;}
+
+.quick-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  padding: 6px 10px; margin: 6px 0;
+  background: var(--ok-bg); border: 1px solid var(--ok-bd);
+  border-radius: 8px; font-size: 11px; color: var(--fg);
+}
+.quick-bar .qb-label { font-weight: 700; color: var(--ok-fg); }
+.quick-bar button.qb-btn {
+  border: 1px solid var(--border2); background: var(--card);
+  color: var(--fg); border-radius: 6px; padding: 3px 8px; font-size: 11px;
+  font-weight: 600; cursor: pointer;
+}
+.quick-bar button.qb-btn:hover { border-color: var(--ok-bd); color: var(--ok-fg); }
 </style></head><body>
 <div class="hdr">
   <h1>3MF Cleaner, Repair &amp; Converter <span class="badge">v__VER__</span> <span id="healthBadge" class="badge" style="display:none;"></span></h1>
@@ -2174,7 +2194,13 @@ canvas{display:block;width:100%;}
 
 <div class="layout">
   <div class="col-left">
-    <div class="card">
+    <div class="quick-bar" id="cleanerQuickBar">
+  <span class="qb-label">Quick Actions:</span>
+  <button type="button" class="qb-btn" data-qa="fix_export">Auto-Repair + Ground Z=0</button>
+  <button type="button" class="qb-btn" data-qa="split_nest">Split Shells + Auto-Nest</button>
+  <button type="button" class="qb-btn" data-qa="sample_mw">Try MakerWorld 3MF</button>
+</div>
+<div class="card">
       <div class="card-title"><span data-i18n="sec_in">1. Multi-Format Input</span></div>
       <div class="drop" id="dropZone">
         <div style="font-weight:700;" data-i18n="drop_t">Drop .3MF, .STL, .OBJ, .PLY or .GLB here</div>
@@ -2684,6 +2710,27 @@ if (window.matchMedia) {
 const ls = document.getElementById("langSel");
 ls.value = "__INIT_LANG__"; applyLang(ls.value);
 ls.onchange = () => applyLang(ls.value);
+
+(function initCleanerQuickBar() {
+  var bar = document.getElementById('cleanerQuickBar');
+  if (!bar) return;
+  bar.addEventListener('click', function(e) {
+    var btn = e.target.closest('button[data-qa]');
+    if (!btn) return;
+    var a = btn.getAttribute('data-qa');
+    if (a === 'fix_export') {
+      var gz = document.getElementById('chkGround'); if (gz) gz.checked = true;
+      var fh = document.getElementById('chkFillHoles'); if (fh) fh.checked = true;
+      var fn = document.getElementById('chkFixNormals'); if (fn) fn.checked = true;
+      var br = document.getElementById('btnRepair'); if (br) br.click();
+    } else if (a === 'split_nest') {
+      var bs = document.getElementById('btnShells'); if (bs) bs.click();
+      setTimeout(function() { var bn = document.getElementById('btnNest'); if (bn) bn.click(); }, 120);
+    } else if (a === 'sample_mw') {
+      var sm = document.getElementById('btnSample'); if (sm) sm.click();
+    }
+  });
+})();
 </script></body></html>
 """
 
@@ -2720,7 +2767,7 @@ class Orca3MFCleanerScriptCapability(_ScriptBase):
             _run_self_test()
             return None
         CleanerSplitterController.open_or_show_dock(self)
-        return orca.ExecutionResult.success("Orca 3MF Cleaner & Color Splitter v2.0.0 ready.")
+        return orca.ExecutionResult.success("Orca 3MF Cleaner & Color Splitter v2.1.0 ready.")
 
 
 if orca and hasattr(orca, "plugin"):
