@@ -1,18 +1,18 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["numpy", "lxml", "rectpack"]
+# dependencies = ["numpy", "lxml>=6.2.1"]
 # [tool.orcaslicer.plugin]
 # name = "Orca 3MF Cleaner & Color Splitter"
-# description = "100% offline 3MF Sanitizer, Cross-Platform Mesh Auto-Repair (macOS/Linux/Win), Multi-Format Converter (OBJ/PLY/GLB/STL to 3MF), Color/Part Splitter & Auto-Nester for OrcaSlicer 2.5+: strips MakerWorld/Bambu overrides (G92 E0), repairs holes/normals/non-manifold edges, converts OBJ/PLY/GLB with colors & Y-up/meter auto-fix, splits 20+ colors (.ZIP), auto-nests via rectpack, and previews 3D defects."
+# description = "100% offline 3MF Sanitizer, Cross-Platform Mesh Auto-Repair (macOS/Linux/Win), Multi-Format Converter (OBJ/PLY/GLB/STL to 3MF), Color/Part Splitter & Auto-Nester for OrcaSlicer 2.5+: strips MakerWorld/Bambu overrides (G92 E0), repairs holes/normals/non-manifold edges, converts OBJ/PLY/GLB with colors & Y-up/meter auto-fix, splits 20+ colors (.ZIP), auto-nests via MaxRects, and previews 3D defects."
 # author = "sevenlabs3d"
-# version = "2.1.0"
+# version = "2.1.1"
 # ///
 """
-Orca 3MF Cleaner & Color Splitter — v2.1.0 (by sevenlabs3d)
+Orca 3MF Cleaner & Color Splitter — v2.1.1 (by sevenlabs3d)
 
 100% Offline All-in-One 3MF Sanitizer, Cross-Platform Mesh Auto-Repair (macOS/Linux/Win),
 Multi-Format Converter (OBJ / PLY / GLB / STL -> Clean 3MF), Color/Extruder Splitter,
-Disconnected Shell Splitter, Auto-Nest Plate Engine (rectpack), Fast C-XML Parser (lxml),
+Disconnected Shell Splitter, Auto-Nest Plate Engine (MaxRects), Fast C-XML Parser (lxml),
 and Interactive 2D/3D Defect Inspector for OrcaSlicer 2.5+.
 Zero network calls, zero audit popups, strictly Low risk.
 """
@@ -45,10 +45,124 @@ try:
 except ImportError:
     _LXML_ET = None
 
-try:
-    from rectpack import newPacker as _new_packer
-except ImportError:
-    _new_packer = None
+
+class _MaxRectsRect:
+    __slots__ = ("x", "y", "width", "height", "rid")
+    def __init__(self, x: float, y: float, width: float, height: float, rid: Any = None) -> None:
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+        self.rid = rid
+
+
+class _MaxRectsBin:
+    """Pure-Python MaxRects-BSSF 2D bin packer (zero external deps)."""
+    def __init__(self, width: float, height: float, rotation: bool = True) -> None:
+        self.width = float(width)
+        self.height = float(height)
+        self.rotation = bool(rotation)
+        self.free_rects: List[Tuple[float, float, float, float]] = [(0.0, 0.0, self.width, self.height)]
+        self.used_rects: List[_MaxRectsRect] = []
+
+    def _find_pos(self, rw: float, rh: float) -> Optional[Tuple[float, float, float, float, float, float]]:
+        best = None
+        best_short = float("inf")
+        best_long = float("inf")
+        for fx, fy, fw, fh in self.free_rects:
+            if rw <= fw + 1e-6 and rh <= fh + 1e-6:
+                ss = min(abs(fw - rw), abs(fh - rh))
+                ls = max(abs(fw - rw), abs(fh - rh))
+                if ss < best_short or (abs(ss - best_short) <= 1e-6 and ls < best_long):
+                    best_short, best_long = ss, ls
+                    best = (fx, fy, rw, rh, ss, ls)
+            if self.rotation and abs(rw - rh) > 1e-6 and rh <= fw + 1e-6 and rw <= fh + 1e-6:
+                ss = min(abs(fw - rh), abs(fh - rw))
+                ls = max(abs(fw - rh), abs(fh - rw))
+                if ss < best_short or (abs(ss - best_short) <= 1e-6 and ls < best_long):
+                    best_short, best_long = ss, ls
+                    best = (fx, fy, rh, rw, ss, ls)
+        return best
+
+    def insert(self, rw: float, rh: float, rid: Any = None) -> bool:
+        pos = self._find_pos(float(rw), float(rh))
+        if pos is None:
+            return False
+        px, py, pw, ph, _, _ = pos
+        self.used_rects.append(_MaxRectsRect(px, py, pw, ph, rid))
+        new_free: List[Tuple[float, float, float, float]] = []
+        for fx, fy, fw, fh in self.free_rects:
+            if px >= fx + fw - 1e-6 or px + pw <= fx + 1e-6 or py >= fy + fh - 1e-6 or py + ph <= fy + 1e-6:
+                new_free.append((fx, fy, fw, fh))
+                continue
+            if px > fx + 1e-6:
+                new_free.append((fx, fy, px - fx, fh))
+            if px + pw < fx + fw - 1e-6:
+                new_free.append((px + pw, fy, (fx + fw) - (px + pw), fh))
+            if py > fy + 1e-6:
+                new_free.append((fx, fy, fw, py - fy))
+            if py + ph < fy + fh - 1e-6:
+                new_free.append((fx, py + ph, fw, (fy + fh) - (py + ph)))
+        # Prune rectangles contained inside another free rectangle
+        pruned: List[Tuple[float, float, float, float]] = []
+        for i, a in enumerate(new_free):
+            ax, ay, aw, ah = a
+            if aw <= 1e-6 or ah <= 1e-6:
+                continue
+            contained = False
+            for j, b in enumerate(new_free):
+                if i == j:
+                    continue
+                bx, by, bw, bh = b
+                if ax >= bx - 1e-6 and ay >= by - 1e-6 and ax + aw <= bx + bw + 1e-6 and ay + ah <= by + bh + 1e-6:
+                    if not (abs(ax - bx) <= 1e-6 and abs(ay - by) <= 1e-6 and abs(aw - bw) <= 1e-6 and abs(ah - bh) <= 1e-6 and i < j):
+                        contained = True
+                        break
+            if not contained:
+                pruned.append(a)
+        self.free_rects = pruned
+        return True
+
+    def __iter__(self):
+        return iter(self.used_rects)
+
+
+class _MaxRectsPacker:
+    """Built-in pure-Python MaxRects-BSSF 2D plate nesting engine."""
+    def __init__(self, rotation: bool = True) -> None:
+        self._rotation = bool(rotation)
+        self._rects: List[Tuple[float, float, Any]] = []
+        self._bins: List[_MaxRectsBin] = []
+
+    def add_rect(self, width: float, height: float, rid: Any = None) -> None:
+        self._rects.append((float(width), float(height), rid))
+
+    def add_bin(self, width: float, height: float, count: int = 1) -> None:
+        for _ in range(max(1, int(count))):
+            self._bins.append(_MaxRectsBin(float(width), float(height), rotation=self._rotation))
+
+    def pack(self) -> None:
+        ordered = sorted(self._rects, key=lambda r: max(r[0], r[1]) * min(r[0], r[1]), reverse=True)
+        for rw, rh, rid in ordered:
+            for abin in self._bins:
+                if abin.insert(rw, rh, rid):
+                    break
+
+    def rect_list(self) -> List[Tuple[int, float, float, float, float, Any]]:
+        out: List[Tuple[int, float, float, float, float, Any]] = []
+        for b_idx, abin in enumerate(self._bins):
+            for r in abin.used_rects:
+                out.append((b_idx, r.x, r.y, r.width, r.height, r.rid))
+        return out
+
+    def __iter__(self):
+        return iter([b for b in self._bins if b.used_rects])
+
+
+def _builtin_new_packer(rotation: bool = True) -> _MaxRectsPacker:
+    return _MaxRectsPacker(rotation=rotation)
+
+_new_packer = _builtin_new_packer
 
 
 def _xml_fromstring(xml_bytes: bytes) -> Any:
@@ -65,7 +179,7 @@ def _xml_fromstring(xml_bytes: bytes) -> Any:
     return ET.fromstring(xml_bytes)
 
 
-PLUGIN_VERSION = "2.1.0"
+PLUGIN_VERSION = "2.1.1"
 PLUGIN_NAME = "Orca 3MF Cleaner & Color Splitter"
 PLUGIN_AUTHOR = "sevenlabs3d"
 
@@ -619,7 +733,7 @@ def auto_nest_parts(
     center_xy: bool = True,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """
-    2D build-plate auto-nesting powered by rectpack (with shelf fallback).
+    2D build-plate auto-nesting powered by built-in MaxRects-BSSF (with shelf fallback).
     Supports 90-degree XY rotation, automatic Z=0 grounding, and plate centering.
     """
     if not parts:
@@ -660,7 +774,7 @@ def auto_nest_parts(
         packer.pack()
         rects = packer.rect_list()
         if len(rects) == len(items):
-            engine = "rectpack"
+            engine = "maxrects"
             item_by_idx = {it["idx"]: it for it in items}
             for b_idx, rx, ry, rw, rh, rid in rects:
                 it = item_by_idx[rid]
@@ -1505,6 +1619,7 @@ def export_clean_3mf_bytes(
     title: str = "Clean_Model",
     ground_z: bool = False,
     center_xy: bool = False,
+    seam_position: str = "",
 ) -> bytes:
     """Export a 100% clean, sanitized multicolor .3MF (NO Metadata/project_settings.config!)."""
     palette: List[str] = []
@@ -1573,7 +1688,9 @@ def export_clean_3mf_bytes(
     )
     ct_xml = '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="config" ContentType="text/xml"/></Types>'
     rels_xml = '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'
-    ms_xml = f'<?xml version="1.0" encoding="UTF-8"?><config><object id="{asm_id}"><metadata key="name" value="{safe_title}"/>\n' + "\n".join(meta_parts) + '\n</object></config>'
+    seam_val = str(seam_position or "").strip().lower()
+    seam_meta = f'\n  <metadata key="seam_position" value="{seam_val}"/>' if seam_val in ("back", "aligned", "nearest", "random") else ""
+    ms_xml = f'<?xml version="1.0" encoding="UTF-8"?><config><object id="{asm_id}"><metadata key="name" value="{safe_title}"/>{seam_meta}\n' + "\n".join(meta_parts) + '\n</object></config>'
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -1624,7 +1741,7 @@ def export_stl_bytes(parts: Sequence[Dict[str, Any]], ground_z: bool = False, ce
     return out.getvalue()
 
 
-def export_color_zip_bundle(parts: Sequence[Dict[str, Any]], fmt: str = "3mf", ground_z: bool = True, center_xy: bool = True) -> bytes:
+def export_color_zip_bundle(parts: Sequence[Dict[str, Any]], fmt: str = "3mf", ground_z: bool = True, center_xy: bool = True, seam_position: str = "") -> bytes:
     """Group parts by (extruder, color) and export 1 clean file per color inside a single .ZIP."""
     groups: Dict[Tuple[int, str], List[Dict[str, Any]]] = {}
     for p in parts:
@@ -1637,7 +1754,7 @@ def export_color_zip_bundle(parts: Sequence[Dict[str, Any]], fmt: str = "3mf", g
             if fmt == "stl":
                 zf.writestr(f"{slug}.stl", export_stl_bytes(plist, ground_z=ground_z, center_xy=center_xy))
             else:
-                zf.writestr(f"{slug}.3mf", export_clean_3mf_bytes(plist, title=slug, ground_z=ground_z, center_xy=center_xy))
+                zf.writestr(f"{slug}.3mf", export_clean_3mf_bytes(plist, title=slug, ground_z=ground_z, center_xy=center_xy, seam_position=seam_position))
     return buf.getvalue()
 
 
@@ -2042,10 +2159,11 @@ class CleanerSplitterController:
                 fmt = str(data.get("format", "3mf")).lower()
                 gz = bool(data.get("ground_z", True))
                 cxy = bool(data.get("center_xy", False))
+                seam_pos = str(data.get("seam_position", "") or "").strip().lower()
                 all_p = cls._loaded_doc["parts"]
 
                 if mode == "color_zip":
-                    raw = export_color_zip_bundle(all_p, fmt=fmt, ground_z=gz, center_xy=True)
+                    raw = export_color_zip_bundle(all_p, fmt=fmt, ground_z=gz, center_xy=True, seam_position=seam_pos)
                     out_name = f"{cls._loaded_name}_split_by_color.zip"
                     mime = "application/zip"
                     sel = all_p
@@ -2055,7 +2173,7 @@ class CleanerSplitterController:
                     if not sel:
                         raise ValueError("No parts found for selected color.")
                     slug = f"{cls._loaded_name}_ext{sel[0]['extruder']}_{sel[0]['color'].lstrip('#')}"
-                    raw = export_stl_bytes(sel, ground_z=gz, center_xy=cxy) if fmt == "stl" else export_clean_3mf_bytes(sel, title=slug, ground_z=gz, center_xy=cxy)
+                    raw = export_stl_bytes(sel, ground_z=gz, center_xy=cxy) if fmt == "stl" else export_clean_3mf_bytes(sel, title=slug, ground_z=gz, center_xy=cxy, seam_position=seam_pos)
                     out_name = f"{slug}.{fmt}"
                     mime = "model/stl" if fmt == "stl" else "model/3mf"
                 elif mode == "selected_parts":
@@ -2064,13 +2182,13 @@ class CleanerSplitterController:
                     if not sel:
                         raise ValueError("Select at least one part to export.")
                     slug = f"{cls._loaded_name}_extracted_{len(sel)}parts"
-                    raw = export_stl_bytes(sel, ground_z=gz, center_xy=cxy) if fmt == "stl" else export_clean_3mf_bytes(sel, title=slug, ground_z=gz, center_xy=cxy)
+                    raw = export_stl_bytes(sel, ground_z=gz, center_xy=cxy) if fmt == "stl" else export_clean_3mf_bytes(sel, title=slug, ground_z=gz, center_xy=cxy, seam_position=seam_pos)
                     out_name = f"{slug}.{fmt}"
                     mime = "model/stl" if fmt == "stl" else "model/3mf"
                 else:
                     sel = all_p
                     slug = f"{cls._loaded_name}_clean"
-                    raw = export_stl_bytes(sel, ground_z=gz, center_xy=cxy) if fmt == "stl" else export_clean_3mf_bytes(sel, title=slug, ground_z=gz, center_xy=cxy)
+                    raw = export_stl_bytes(sel, ground_z=gz, center_xy=cxy) if fmt == "stl" else export_clean_3mf_bytes(sel, title=slug, ground_z=gz, center_xy=cxy, seam_position=seam_pos)
                     out_name = f"{slug}.{fmt}"
                     mime = "model/stl" if fmt == "stl" else "model/3mf"
 
@@ -2258,6 +2376,16 @@ canvas{display:block;width:100%;}
       <div class="row">
         <label class="chk"><input type="checkbox" id="chkGround" checked> <span data-i18n="lbl_gz">Auto Ground to Z = 0</span></label>
         <label class="chk"><input type="checkbox" id="chkCenter"> <span data-i18n="lbl_cxy">Center XY on Plate</span></label>
+      </div>
+      <div class="row" style="align-items:center;">
+        <label style="font-size:11px;color:var(--muted);min-width:68px;" for="seamSel">Z-Seam:</label>
+        <select id="seamSel" class="sel" style="flex:1;">
+          <option value="">Keep Slicer Default</option>
+          <option value="back">Back (Hide Seam Behind Model)</option>
+          <option value="aligned">Aligned</option>
+          <option value="nearest">Nearest</option>
+          <option value="random">Random</option>
+        </select>
       </div>
       <div class="row">
         <button type="button" class="btn btn-pri" id="btnClean3mf" data-i18n="btn_clean">Export Clean .3MF</button>
@@ -2481,15 +2609,8 @@ function renderLoaded(d){
     hb.textContent = "DEFECTS: " + d.health.open_edges + " open · " + d.health.non_manifold_edges + " non-manifold" + (d.health.inverted_parts ? " · " + d.health.inverted_parts + " inverted" : "");
   }
 
-  const ab = document.getElementById("auditBox");
-  const notes = (d.convert_notes && d.convert_notes.length) ? (" · " + d.convert_notes.join(" · ")) : "";
-  if (d.stripped_files && d.stripped_files.length) {
-    ab.textContent = "Sanitizer ready: will strip " + d.stripped_files.length + " foreign config/bloat file(s) (" + d.stripped_kb + " KB) — zero G92 E0 or printer overrides!" + notes;
-    ab.style.display = "block";
-  } else {
-    ab.textContent = "Source: " + d.source_type.toUpperCase() + " (" + d.source_kb + " KB)" + notes + " · Ready to repair, nest, convert or split.";
-    ab.style.display = "block";
-  }
+  window._lastCleanerDoc = d;
+  renderNaturalReport(d);
 
   const rb = document.getElementById("repairBox");
   if (d.repair_report){
@@ -2550,6 +2671,7 @@ function doExport(mode, fmt, colorKey){
     part_ids: Array.from(selectedIds),
     ground_z: document.getElementById("chkGround").checked,
     center_xy: document.getElementById("chkCenter").checked,
+    seam_position: (document.getElementById("seamSel") && document.getElementById("seamSel").value) || "",
   });
 }
 
@@ -2709,7 +2831,180 @@ if (window.matchMedia) {
 
 const ls = document.getElementById("langSel");
 ls.value = "__INIT_LANG__"; applyLang(ls.value);
-ls.onchange = () => applyLang(ls.value);
+function buildNaturalReportLines(d, lc){
+  const L = {
+    en: {
+      title: "Cleaning & Adjustment Report",
+      copy: "Copy",
+      copied: "Report copied!",
+      strip: (n, kb, names) => `Foreign settings removed: Found ${n} foreign printer/slicer or bloat file(s) (${kb} KB${names}). All will be stripped on export so your active printer, nozzle temperatures, and start G-code stay 100% untouched.`,
+      clean: (srcT, kb) => `Safe source file: Loaded ${srcT} (${kb} KB) with no foreign printer profiles detected — your active OrcaSlicer presets will not be overwritten.`,
+      mesh_ok: (p, c, g) => `Geometry & colors: ${p} part(s) across ${c} color(s) (~${g} g), 100% watertight with zero open or non-manifold edges.`,
+      mesh_bad: (p, c, g, oe, nm) => `Geometry & colors: ${p} part(s) across ${c} color(s) (~${g} g). Detected ${oe} open edge(s) and ${nm} non-manifold edge(s) — click Auto-Repair to fix before slicing.`,
+      rep: (r) => `Auto-Repair applied (${r.elapsed_ms} ms): Reduced open edges from ${r.open_before} to ${r.open_after}, non-manifold edges from ${r.nm_before} to ${r.nm_after}, stitched ${r.holes_filled} hole(s), fixed ${r.normals_flipped} inverted normal(s), and removed ${r.degenerate_removed + r.duplicates_removed} degenerate/duplicate triangle(s).`,
+      notes: (ns) => `Additional adjustments: ${ns}.`,
+      ready: "Export ready: Clean multicolor .3MF (extruder mapping preserved) or single-color split plates ready with Z=0 grounding."
+    },
+    pt: {
+      title: "Relatório de Limpeza e Ajustes",
+      copy: "Copiar",
+      copied: "Relatório copiado!",
+      strip: (n, kb, names) => `Configurações estrangeiras removidas: Encontrados ${n} arquivo(s) de perfil/lixo de outra impressora (${kb} KB${names}). Tudo será removido na exportação para proteger sua impressora, temperaturas e G-code ativos.`,
+      clean: (srcT, kb) => `Arquivo de origem seguro: Carregado ${srcT} (${kb} KB) sem perfis estrangeiros de impressora — suas configurações ativas do OrcaSlicer serão preservadas.`,
+      mesh_ok: (p, c, g) => `Geometria e cores: ${p} peça(s) em ${c} cor(es) (~${g} g), malha 100% estanque (sem furos nem arestas não-manifold).`,
+      mesh_bad: (p, c, g, oe, nm) => `Geometria e cores: ${p} peça(s) em ${c} cor(es) (~${g} g). Detectadas ${oe} aresta(s) aberta(s) e ${nm} aresta(s) não-manifold — clique em Auto-Repair para corrigir antes de fatiar.`,
+      rep: (r) => `Auto-Repair aplicado (${r.elapsed_ms} ms): Arestas abertas reduzidas de ${r.open_before} para ${r.open_after}, não-manifold de ${r.nm_before} para ${r.nm_after}, ${r.holes_filled} furo(s) fechado(s), ${r.normals_flipped} normal(is) invertida(s) corrigida(s) e ${r.degenerate_removed + r.duplicates_removed} triângulo(s) degenerado(s)/duplicado(s) removido(s).`,
+      notes: (ns) => `Ajustes adicionais: ${ns}.`,
+      ready: "Pronto para exportar: .3MF multicolorido limpo (cores por extrusor preservadas) ou placas separadas por cor com nivelamento em Z=0."
+    },
+    es: {
+      title: "Informe de Limpieza y Ajustes",
+      copy: "Copiar",
+      copied: "¡Informe copiado!",
+      strip: (n, kb, names) => `Ajustes externos eliminados: Se encontraron ${n} archivo(s) de configuración/basura de otra impresora (${kb} KB${names}). Se eliminarán al exportar para proteger tu impresora y temperaturas activas.`,
+      clean: (srcT, kb) => `Archivo seguro: Cargado ${srcT} (${kb} KB) sin perfiles de impresora externos — tus ajustes activos de OrcaSlicer no se sobrescribirán.`,
+      mesh_ok: (p, c, g) => `Geometría y colores: ${p} pieza(s) en ${c} color(es) (~${g} g), malla 100% cerrada sin bordes abiertos.`,
+      mesh_bad: (p, c, g, oe, nm) => `Geometría y colores: ${p} pieza(s) en ${c} color(es) (~${g} g). Se detectaron ${oe} borde(s) abierto(s) y ${nm} no-manifold — usa Auto-Repair antes de laminar.`,
+      rep: (r) => `Auto-Repair aplicado (${r.elapsed_ms} ms): Bordes abiertos ${r.open_before} → ${r.open_after}, no-manifold ${r.nm_before} → ${r.nm_after}, ${r.holes_filled} hueco(s) cerrado(s), ${r.normals_flipped} normal(es) corregida(s).`,
+      notes: (ns) => `Ajustes adicionales: ${ns}.`,
+      ready: "Listo para exportar: .3MF multicolor limpio o placas separadas por color con base en Z=0."
+    },
+    de: {
+      title: "Bereinigungs- & Anpassungsbericht",
+      copy: "Kopieren",
+      copied: "Bericht kopiert!",
+      strip: (n, kb, names) => `Fremdkonfiguration entfernt: ${n} fremde Drucker-/Slicer-Datei(en) (${kb} KB${names}) gefunden. Werden beim Export entfernt, damit Ihr aktiver Drucker und G-Code unverändert bleiben.`,
+      clean: (srcT, kb) => `Sichere Quelldatei: ${srcT} (${kb} KB) ohne fremde Druckerprofile geladen — Ihre OrcaSlicer-Presets bleiben erhalten.`,
+      mesh_ok: (p, c, g) => `Geometrie & Farben: ${p} Teil(e) in ${c} Farbe(n) (~${g} g), 100% wasserdicht ohne offene Kanten.`,
+      mesh_bad: (p, c, g, oe, nm) => `Geometrie & Farben: ${p} Teil(e) in ${c} Farbe(n) (~${g} g). ${oe} offene und ${nm} nicht-mannigfaltige Kanten erkannt — Auto-Repair empfohlen.`,
+      rep: (r) => `Auto-Repair angewendet (${r.elapsed_ms} ms): Offene Kanten ${r.open_before} → ${r.open_after}, Nicht-Mannigfaltig ${r.nm_before} → ${r.nm_after}, ${r.holes_filled} Löcher geschlossen.`,
+      notes: (ns) => `Zusätzliche Anpassungen: ${ns}.`,
+      ready: "Exportbereit: Saubere Mehrfarb-.3MF oder nach Farben getrennte Druckplatten auf Z=0."
+    },
+    fr: {
+      title: "Rapport de Nettoyage et d'Ajustements",
+      copy: "Copier",
+      copied: "Rapport copié !",
+      strip: (n, kb, names) => `Profils externes supprimés : ${n} fichier(s) de configuration/inutile d'une autre imprimante (${kb} Ko${names}) détecté(s). Tout sera retiré à l'export pour protéger votre imprimante active.`,
+      clean: (srcT, kb) => `Fichier source sûr : ${srcT} (${kb} Ko) chargé sans profil externe — vos réglages OrcaSlicer restent intacts.`,
+      mesh_ok: (p, c, g) => `Géométrie et couleurs : ${p} pièce(s) en ${c} couleur(s) (~${g} g), maillage 100% étanche.`,
+      mesh_bad: (p, c, g, oe, nm) => `Géométrie et couleurs : ${p} pièce(s) en ${c} couleur(s) (~${g} g). ${oe} arête(s) ouverte(s) et ${nm} non-manifold détectée(s) — cliquez sur Auto-Repair.`,
+      rep: (r) => `Auto-Repair appliqué (${r.elapsed_ms} ms) : Arêtes ouvertes ${r.open_before} → ${r.open_after}, non-manifold ${r.nm_before} → ${r.nm_after}, ${r.holes_filled} trou(s) bouché(s).`,
+      notes: (ns) => `Ajustements supplémentaires : ${ns}.`,
+      ready: "Prêt à exporter : .3MF multicolore propre ou plateaux séparés par couleur calés sur Z=0."
+    },
+    zh: {
+      title: "清理与修复报告",
+      copy: "复制",
+      copied: "报告已复制！",
+      strip: (n, kb, names) => `已清理外部配置：检测到 ${n} 个外部打印机/切片配置文件 (${kb} KB${names})。导出时将全部移除，保护您当前的打印机与温度预设不被覆盖。`,
+      clean: (srcT, kb) => `安全源文件：已加载 ${srcT} (${kb} KB)，未发现外部打印机配置，当前 OrcaSlicer 预设安全无虞。`,
+      mesh_ok: (p, c, g) => `几何与颜色：共 ${p} 个零件、${c} 种颜色 (~${g} g)，网格 100% 封闭无破洞。`,
+      mesh_bad: (p, c, g, oe, nm) => `几何与颜色：共 ${p} 个零件、${c} 种颜色 (~${g} g)。检测到 ${oe} 条开放边和 ${nm} 条非流形边，建议先执行 Auto-Repair。`,
+      rep: (r) => `已执行自动修复 (${r.elapsed_ms} ms)：开放边 ${r.open_before} → ${r.open_after}，非流形边 ${r.nm_before} → ${r.nm_after}，补洞 ${r.holes_filled} 处。`,
+      notes: (ns) => `其他调整：${ns}。`,
+      ready: "可随时导出：纯净多色 .3MF 或按颜色拆分并贴合 Z=0 的打印盘。"
+    },
+    ja: {
+      title: "クリーンアップ・調整レポート",
+      copy: "コピー",
+      copied: "レポートをコピーしました！",
+      strip: (n, kb, names) => `外部設定を除去：他機種プリンター設定・不要ファイル ${n} 件 (${kb} KB${names}) を検出。エクスポート時に完全除去し、現在のプリンター設定を保護します。`,
+      clean: (srcT, kb) => `安全なソース：${srcT} (${kb} KB) を読み込み済み。外部プリンター設定はなく、現在の OrcaSlicer プリセットは保護されます。`,
+      mesh_ok: (p, c, g) => `形状と色：${p} パーツ・${c} 色 (~${g} g)、100% 水密メッシュ（開放エッジ 0）。`,
+      mesh_bad: (p, c, g, oe, nm) => `形状と色：${p} パーツ・${c} 色 (~${g} g)。開放エッジ ${oe}、非多様体エッジ ${nm} を検出 — Auto-Repair 推奨。`,
+      rep: (r) => `自動修復完了 (${r.elapsed_ms} ms)：開放エッジ ${r.open_before} → ${r.open_after}、非多様体 ${r.nm_before} → ${r.nm_after}、穴埋め ${r.holes_filled} 箇所。`,
+      notes: (ns) => `追加調整：${ns}。`,
+      ready: "エクスポート準備完了：クリーンなマルチカラー .3MF または色別プレート（Z=0 接地済み）。"
+    }
+  };
+  const t = L[lc] || L.en;
+  const lines = [];
+  if (d.stripped_files && d.stripped_files.length) {
+    const sample = d.stripped_files.slice(0, 3).map(s => s.split("/").pop()).join(", ");
+    const extra = d.stripped_files.length > 3 ? ` +${d.stripped_files.length - 3}` : "";
+    lines.push(t.strip(d.stripped_files.length, d.stripped_kb, sample ? `: ${sample}${extra}` : ""));
+  } else {
+    lines.push(t.clean((d.source_type || "3mf").toUpperCase(), d.source_kb || 0));
+  }
+  const totG = (d.parts || []).reduce((a, p) => a + ((p.stats && p.stats.weight_g) || 0), 0).toFixed(1);
+  if (d.health && d.health.watertight) {
+    lines.push(t.mesh_ok((d.parts || []).length, (d.colors || []).length, totG));
+  } else if (d.health) {
+    lines.push(t.mesh_bad((d.parts || []).length, (d.colors || []).length, totG, d.health.open_edges || 0, d.health.non_manifold_edges || 0));
+  }
+  if (d.repair_report) lines.push(t.rep(d.repair_report));
+  if (d.convert_notes && d.convert_notes.length) lines.push(t.notes(d.convert_notes.join("; ")));
+  const seamSelEl = document.getElementById("seamSel");
+  const seamVal = seamSelEl ? seamSelEl.value : "";
+  if (seamVal) {
+    const seamMap = {
+      en: `Z-Seam override: Object seam set to "${seamVal}" in model_settings.config (hides seam without changing your global slicer preset).`,
+      pt: `Controle de costura (Z-Seam): definida como "${seamVal}" por objeto no model_settings.config (posiciona a costura sem alterar seu perfil global).`,
+      es: `Control de costura (Z-Seam): configurada en "${seamVal}" por objeto en model_settings.config.`,
+      de: `Z-Naht-Steuerung: Objektnaht auf "${seamVal}" in model_settings.config gesetzt.`,
+      fr: `Contrôle de couture (Z-Seam) : réglée sur "${seamVal}" par objet dans model_settings.config.`,
+      zh: `接缝控制 (Z-Seam)：已在 model_settings.config 中将对象接缝设为 "${seamVal}"。`,
+      ja: `シーム制御 (Z-Seam)：model_settings.config でオブジェクトのシームを "${seamVal}" に設定済み。`,
+    };
+    lines.push(seamMap[lc] || seamMap.en);
+  }
+  lines.push(t.ready);
+  return { t, lines };
+}
+
+function renderNaturalReport(d){
+  const ab = document.getElementById("auditBox");
+  if (!ab || !d) return;
+  const lc = (document.getElementById("langSel") && document.getElementById("langSel").value) || "en";
+  const { t, lines } = buildNaturalReportLines(d, lc);
+  ab.innerHTML = "";
+  const hdr = document.createElement("div");
+  hdr.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;font-weight:700;";
+  const ttl = document.createElement("span");
+  ttl.textContent = "📋 " + t.title;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.textContent = t.copy;
+  btn.style.cssText = "font-size:10.5px;padding:2px 8px;border-radius:5px;border:1px solid var(--audit-bd);background:transparent;color:var(--audit-fg);cursor:pointer;";
+  btn.onclick = () => {
+    const plain = t.title + "\n- " + lines.join("\n- ");
+    let ok = false;
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = plain;
+      ta.setAttribute("readonly", "");
+      ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0;";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+    } catch (_e) {}
+    if (!ok && navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(plain).catch(() => {});
+    }
+    btn.textContent = "✓";
+    setTimeout(() => { btn.textContent = t.copy; }, 1600);
+    showStatus(t.copied, false);
+  };
+  hdr.appendChild(ttl); hdr.appendChild(btn);
+  ab.appendChild(hdr);
+  const ul = document.createElement("ul");
+  ul.style.cssText = "margin:0;padding-left:16px;line-height:1.45;";
+  lines.forEach(txt => {
+    const li = document.createElement("li");
+    li.style.marginBottom = "2px";
+    li.textContent = txt;
+    ul.appendChild(li);
+  });
+  ab.appendChild(ul);
+  ab.style.display = "block";
+}
+
+ls.onchange = () => { applyLang(ls.value); if (window._lastCleanerDoc) renderNaturalReport(window._lastCleanerDoc); };
+const seamEl = document.getElementById("seamSel");
+if (seamEl) seamEl.onchange = () => { if (window._lastCleanerDoc) renderNaturalReport(window._lastCleanerDoc); };
 
 (function initCleanerQuickBar() {
   var bar = document.getElementById('cleanerQuickBar');
@@ -2767,7 +3062,7 @@ class Orca3MFCleanerScriptCapability(_ScriptBase):
             _run_self_test()
             return None
         CleanerSplitterController.open_or_show_dock(self)
-        return orca.ExecutionResult.success("Orca 3MF Cleaner & Color Splitter v2.1.0 ready.")
+        return orca.ExecutionResult.success("Orca 3MF Cleaner & Color Splitter v2.1.1 ready.")
 
 
 if orca and hasattr(orca, "plugin"):
